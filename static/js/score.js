@@ -407,7 +407,7 @@ function parseMusicXml(xmlString) {
 // 반환: { play(), pause(), stop(), duration, parts: [{name}], setMuted(i, bool), isMuted(i) }
 export async function createPlayback(musicXml) {
   const Soundfont = await ensureSoundfont();
-  const parsed = parseMusicXml(musicXml);
+  let parsed = parseMusicXml(musicXml);
   if (!parsed.parts.some((p) => p.events.length)) {
     throw new Error("No notes to play.");
   }
@@ -526,6 +526,25 @@ export async function createPlayback(musicXml) {
     },
     isMuted(i) {
       return !!muted[i];
+    },
+    // Swap in an edited version of the same piece (same instruments). Keeps the loaded sounds and the
+    // mute settings; if it is playing, the new notes are picked up from the current position.
+    update(xml) {
+      const next = parseMusicXml(xml);
+      if (next.parts.length !== parsed.parts.length) throw new Error("The instruments changed.");
+      parsed = next;
+      if (ac && (state === "playing" || state === "paused")) startAt(currentPosition());
+    },
+    // Plays one short note on instrument i (used for edit feedback). Silent while paused or muted.
+    async preview(i, midi) {
+      try {
+        await ensureLoaded();
+        if (state === "paused") return;
+        if (ac.state === "suspended") await ac.resume();
+        players[i]?.play(midi, ac.currentTime, { duration: 0.6, gain: 2.2 });
+      } catch (e) {
+        /* no sound is fine */
+      }
     },
     setMuted(i, isMuted) {
       muted[i] = isMuted;

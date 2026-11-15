@@ -1,5 +1,6 @@
 import { getCurrentUser, authedFetch, initNav } from "./auth.js";
 import { INSTRUMENT_GROUPS, makePreviewAudio } from "./instruments.js";
+import { createScoreEditor } from "./score-editor.js";
 import { renderPerInstrument, renderFullScore, createPlayback, renderMuteToggles, exportScoreToPdf, bindSeekBar, fileSafeName, showPdfLink, showPdfError } from "./score.js";
 
 initNav();
@@ -56,6 +57,31 @@ function pieceTitle() {
 let lastMusicXml = null;
 let lastMeta = null;
 let playback = null;
+let lastInstruments = [];
+let partsTimer = null;
+
+// Click-to-edit for the full score: every edit updates the stored MusicXML (used for downloads and
+// posting), the ensemble playback and, a moment later, the per-instrument sheets.
+const scoreEditor = createScoreEditor({
+  toolbarEl: $("score-editor"),
+  scoreEl: fullScoreEl,
+  onChange(xml) {
+    lastMusicXml = xml;
+    try {
+      playback?.update(xml);
+    } catch (e) {
+      console.warn("Playback update failed", e);
+    }
+    scoreEditor.flashSaved("Edited. Playback, downloads and posting use this version.");
+    clearTimeout(partsTimer);
+    partsTimer = setTimeout(() => {
+      renderPerInstrument(perInstrumentEl, lastMusicXml, lastInstruments).catch(() => {});
+    }, 900);
+  },
+  onPreview(partIdx, midi) {
+    playback?.preview(partIdx, midi);
+  },
+});
 
 function showMsg(text, type) {
   msgEl.textContent = text;
@@ -296,11 +322,15 @@ generateBtn.addEventListener("click", async () => {
 
     // Full score + playback
     fullScoreEl.innerHTML = "";
+    scoreEditor.detach();
+    clearTimeout(partsTimer);
+    lastInstruments = instruments;
     if (playback) playback.stop();
     playback = null;
     pbNote.textContent = "";
     try {
-      await renderFullScore(fullScoreEl, lastMusicXml);
+      const osmd = await renderFullScore(fullScoreEl, lastMusicXml);
+      scoreEditor.attach(osmd, lastMusicXml);
     } catch (e) {
       fullScoreEl.innerHTML = `<p class="score-err">Couldn't render the full score (MusicXML error) — download the MusicXML below to check it.</p>`;
     }
