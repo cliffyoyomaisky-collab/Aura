@@ -1,32 +1,34 @@
 /* =========================================================================
-   AI Music Board — Design tokens
-   콘셉트: 야간 라디오 부스 / 아날로그 신스 스튜디오
-   색: 잉크빛 남색 배경 + 앰버(황동 놉) 포인트 + 틸(오실로스코프) 서브 포인트
-   타이포: Fraunces(디스플레이, 개성있는 세리프) + Inter(본문) + IBM Plex Mono(수치/라벨)
-   시그니처: 어디서나 등장하는 파형(waveform) 바 — 로딩, 재생, 구분선에 재사용
+   Aura Score — Design tokens
+   콘셉트: 깊은 블랙 + 인디고/바이올렛 포인트의 모던 다크 UI
+   타이포: Inter 하나로 통일 (숫자/라벨은 IBM Plex Mono)
    ========================================================================= */
 
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,500&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
 
 :root {
-  --ink-950: #10101a;
-  --ink-900: #14141f;
-  --ink-800: #1c1c2a;
-  --ink-700: #272738;
-  --ink-600: #3a3a4f;
-  --paper: #f1eee6;
-  --paper-dim: #c9c6bd;
-  --amber: #e8a33d;
-  --amber-dim: #a9762a;
-  --teal: #3fb8af;
-  --danger: #e2604f;
+  --ink-950: #0a0a10;
+  --ink-900: #11111a;
+  --ink-800: #181824;
+  --ink-700: #23232f;
+  --ink-600: #343446;
+  --paper: #ececf4;
+  --paper-dim: #9a9ab0;
+  --accent: #7b7bff;
+  --accent-strong: #6366f1;
+  --accent-dim: #4b4bb8;
+  --accent-2: #a78bfa;
+  --amber: var(--accent);
+  --amber-dim: var(--accent-dim);
+  --teal: var(--accent-2);
+  --danger: #f06a6a;
 
-  --font-display: 'Fraunces', Georgia, serif;
+  --font-display: 'Inter', -apple-system, sans-serif;
   --font-body: 'Inter', -apple-system, sans-serif;
   --font-mono: 'IBM Plex Mono', monospace;
 
-  --radius: 10px;
-  --shadow-card: 0 1px 0 rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.28);
+  --radius: 14px;
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 30px rgba(0, 0, 0, 0.35);
 }
 
 * { box-sizing: border-box; }
@@ -42,13 +44,14 @@ html, body {
 
 body {
   background-image:
-    radial-gradient(circle at 15% 0%, rgba(232, 163, 61, 0.06), transparent 40%),
-    radial-gradient(circle at 85% 20%, rgba(63, 184, 175, 0.06), transparent 40%);
+    radial-gradient(circle at 12% -5%, rgba(99, 102, 241, 0.16), transparent 45%),
+    radial-gradient(circle at 90% 10%, rgba(167, 139, 250, 0.10), transparent 40%);
+  background-attachment: fixed;
 }
 
 a { color: inherit; text-decoration: none; }
 
-::selection { background: var(--amber); color: var(--ink-950); }
+::selection { background: var(--accent-strong); color: #fff; }
 
 /* -------------------------------------------------------------------- */
 /* 상단 내비게이션                                                        */
@@ -57,11 +60,11 @@ a { color: inherit; text-decoration: none; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 32px;
+  padding: 14px 32px;
   border-bottom: 1px solid var(--ink-700);
   position: sticky;
   top: 0;
-  background: rgba(16, 16, 26, 0.88);
+  background: rgba(10, 10, 16, 0.82);
   backdrop-filter: blur(8px);
   z-index: 50;
 }
@@ -70,30 +73,20 @@ a { color: inherit; text-decoration: none; }
   display: flex;
   align-items: center;
   gap: 10px;
-  font-family: var(--font-display);
-  font-size: 1.35rem;
-  font-weight: 600;
+  font-size: 1.1rem;
+  font-weight: 700;
   letter-spacing: -0.01em;
 }
-
-.nav__brand .bars { display: flex; align-items: flex-end; gap: 2px; height: 16px; }
-.nav__brand .bars span {
-  width: 3px;
-  background: var(--amber);
-  border-radius: 2px;
-  animation: barPulse 1.4s ease-in-out infinite;
+.nav__logo {
+  width: 28px; height: 28px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, var(--accent-strong), var(--accent-2));
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.45);
 }
-.nav__brand .bars span:nth-child(1) { height: 40%; animation-delay: 0s; }
-.nav__brand .bars span:nth-child(2) { height: 100%; animation-delay: 0.2s; }
-.nav__brand .bars span:nth-child(3) { height: 65%; animation-delay: 0.4s; }
-.nav__brand .bars span:nth-child(4) { height: 85%; animation-delay: 0.1s; }
+.nav__logo svg { width: 16px; height: 16px; }
 
-@keyframes barPulse {
-  0%, 100% { transform: scaleY(0.4); }
-  50% { transform: scaleY(1); }
-}
-
-.nav__links { display: flex; align-items: center; gap: 10px; font-size: 0.92rem; }
+.nav__links { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; }
+.nav__links .btn.is-active { background: rgba(123, 123, 255, 0.14); color: var(--paper); border-color: rgba(123, 123, 255, 0.35); }
 
 .btn {
   display: inline-flex;
@@ -114,12 +107,13 @@ a { color: inherit; text-decoration: none; }
 .btn:active { transform: translateY(0); }
 
 .btn--primary {
-  background: var(--amber);
-  border-color: var(--amber);
-  color: var(--ink-950);
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #fff;
   font-weight: 600;
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.35);
 }
-.btn--primary:hover { background: #f0b357; border-color: #f0b357; }
+.btn--primary:hover { background: #7578f5; border-color: #7578f5; }
 .btn--primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
 
 .btn--ghost { border-color: transparent; color: var(--paper-dim); }
@@ -136,7 +130,8 @@ a { color: inherit; text-decoration: none; }
   padding: 40px 24px 100px;
 }
 
-.page--narrow { max-width: 460px; }
+.page--narrow { max-width: 460px; padding-top: 72px; }
+.page--narrow .hero { text-align: center; }
 
 .hero {
   margin-bottom: 36px;
@@ -146,12 +141,13 @@ a { color: inherit; text-decoration: none; }
   font-size: 0.75rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--teal);
+  color: var(--accent);
 }
 .hero h1 {
   font-family: var(--font-display);
   font-size: 2.4rem;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   margin: 6px 0 8px;
   line-height: 1.15;
 }
@@ -252,19 +248,18 @@ a { color: inherit; text-decoration: none; }
 .field { margin-bottom: 18px; }
 .field label {
   display: block;
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--teal);
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--paper-dim);
   margin-bottom: 7px;
 }
+.field label.radio-card { display: flex; margin-bottom: 0; font-size: 0.9rem; font-weight: 400; color: var(--paper); }
 .field input,
 .field textarea {
   width: 100%;
   background: var(--ink-950);
   border: 1px solid var(--ink-600);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 11px 13px;
   color: var(--paper);
   font-family: var(--font-body);
@@ -284,7 +279,7 @@ a { color: inherit; text-decoration: none; }
   display: none;
 }
 .form-msg.is-error { display: block; background: rgba(226, 96, 79, 0.12); color: var(--danger); }
-.form-msg.is-ok { display: block; background: rgba(63, 184, 175, 0.12); color: var(--teal); }
+.form-msg.is-ok { display: block; background: rgba(167, 139, 250, 0.12); color: var(--teal); }
 
 .auth-switch {
   margin-top: 18px;
@@ -319,7 +314,7 @@ a { color: inherit; text-decoration: none; }
   min-height: 4px;
   transition: background 0.2s ease;
 }
-.waveform.is-active span { background: var(--amber); animation: waveBounce 1s ease-in-out infinite; }
+.waveform.is-active span { background: var(--accent); animation: waveBounce 1s ease-in-out infinite; }
 .waveform.is-ready span { background: var(--teal); }
 
 @keyframes waveBounce {
@@ -420,7 +415,6 @@ a { color: inherit; text-decoration: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nav__brand .bars span,
   .waveform.is-active span { animation: none; }
 }
 
@@ -465,7 +459,7 @@ a { color: inherit; text-decoration: none; }
   width: 100%;
   background: var(--ink-950);
   border: 1px solid var(--ink-600);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 11px 13px;
   color: var(--paper);
   font-family: var(--font-body);
@@ -476,7 +470,7 @@ a { color: inherit; text-decoration: none; }
 
 .inline { display: flex; align-items: center; gap: 10px; }
 .inline select { width: auto; min-width: 72px; }
-.inline__sep { font-family: var(--font-display); font-size: 1.4rem; color: var(--paper-dim); }
+.inline__sep { font-size: 1.4rem; color: var(--paper-dim); }
 
 input[type="range"] { width: 100%; accent-color: var(--amber); }
 
@@ -489,7 +483,7 @@ input[type="range"] { width: 100%; accent-color: var(--amber); }
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 .radio-card:hover { border-color: var(--ink-500, #4a4a63); }
-.radio-card:has(input:checked) { border-color: var(--amber); background: rgba(232, 163, 61, 0.08); }
+.radio-card:has(input:checked) { border-color: var(--amber); background: rgba(123, 123, 255, 0.08); }
 .radio-card input { margin-top: 3px; accent-color: var(--amber); }
 
 /* 악기 체크리스트 */
@@ -523,7 +517,7 @@ input[type="range"] { width: 100%; accent-color: var(--amber); }
 .inst-item__chip {
   display: none;
   font-family: var(--font-mono); font-size: 0.62rem;
-  background: var(--amber); color: var(--ink-950);
+  background: var(--accent-strong); color: #fff;
   padding: 1px 6px; border-radius: 999px; letter-spacing: 0.04em;
 }
 .inst-item.is-recommended .inst-item__chip { display: inline-block; }
@@ -535,7 +529,7 @@ input[type="range"] { width: 100%; accent-color: var(--amber); }
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 .inst-item__pv:hover { border-color: var(--amber); }
-.inst-item__pv.is-playing { background: var(--amber); color: var(--ink-950); border-color: var(--amber); }
+.inst-item__pv.is-playing { background: var(--accent-strong); color: #fff; border-color: var(--amber); }
 .inst-item__desc {
   grid-column: 1 / -1; grid-row: 2;
   margin: 0; font-size: 0.8rem; color: var(--paper-dim); line-height: 1.4;
@@ -544,7 +538,7 @@ input[type="range"] { width: 100%; accent-color: var(--amber); }
 .rec-reason {
   margin: 14px 0 0;
   padding: 12px 14px;
-  background: rgba(232, 163, 61, 0.1);
+  background: rgba(123, 123, 255, 0.1);
   border-left: 3px solid var(--amber);
   border-radius: 6px;
   font-weight: 700;
