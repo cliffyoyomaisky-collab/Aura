@@ -579,6 +579,7 @@ def _strip_code_fence(text: str) -> str:
 COMPOSE_MAX_TOKENS = 64000  # reasoning models spend hidden tokens too; auto-capped per model
 PLAN_MAX_TOKENS = 12000
 MAX_BRIEF_CHARS = 1500
+MAX_EXTRA_CHARS = 800
 
 # divisions = 4 per quarter note, so a sixteenth = 1 unit
 DUR_UNITS = {"w": 16, "h": 8, "q": 4, "e": 2, "s": 1}
@@ -979,7 +980,7 @@ def _interp_block(interp, mode):
 
 
 def _compose_prompt(mood, beats, beat_type, tempo, tonality, measures, difficulty,
-                    instrument_ids, style_reference, variation, plan_text, feedback, interp, mode, orch_notes=None):
+                    instrument_ids, style_reference, variation, plan_text, feedback, interp, mode, orch_notes=None, extra=None):
     measure_units = _measure_units(beats, beat_type)
     inst_lines = "\n".join(
         f"- {iid}: {ORCHESTRA_INSTRUMENTS[iid]['name']}, range {ORCHESTRA_INSTRUMENTS[iid]['range']}"
@@ -1026,11 +1027,15 @@ def _compose_prompt(mood, beats, beat_type, tempo, tonality, measures, difficult
             "(e.g. a passage in 3/4 or 6/8 or 2/4), and say it in every block.\n"
         )
     feedback_block = f"\nREVISION NOTE: {feedback}\n" if feedback else ""
+    extra_block = (
+        "\nAdditional requests from the user (binding: follow every one of them exactly, and where they refine "
+        "the brief or the settings above, they win):\n" + extra + "\n"
+    ) if extra else ""
     return f"""Compose an orchestral piece.
 
 Brief from the user (may contain several requirements; follow all of them):
 {mood}
-{_interp_block(interp, mode)}
+{extra_block}{_interp_block(interp, mode)}
 Time signature: {beats}/{beat_type}  (one measure = {measure_units} units; w=16 h=8 q=4 e=2 s=1)
 Tempo: quarter note = {tempo} BPM
 {tonality['text']}
@@ -1259,6 +1264,7 @@ def orchestra_generate():
 
     body = request.get_json(force=True) or {}
     prompt = (body.get("prompt") or "").strip()[:MAX_BRIEF_CHARS]
+    extra = (body.get("extra") or "").strip()[:MAX_EXTRA_CHARS]
     instrument_ids = list(
         dict.fromkeys(i for i in (body.get("instruments") or []) if i in ORCHESTRA_INSTRUMENTS)
     )
@@ -1283,6 +1289,9 @@ def orchestra_generate():
     measures = max(2, min(measures, 120))
 
     mood = prompt or "No particular request: write something pleasant, natural and musical."
+    # The brief analysis and the form plan also see the extra requests (e.g. "make it minor", "end softly").
+    analysis_text = prompt if not extra else f"{prompt}\nAdditional requests: {extra}".strip()
+    plan_mood = mood if not extra else f"{mood}\nAdditional requests (must be honoured): {extra}"
     user_mode = body.get("mode") if body.get("mode") in ("major", "minor") else "auto"
 
     # Two independent preparation calls run in parallel:
@@ -1290,11 +1299,11 @@ def orchestra_generate():
     #    and a real reference excerpt that actually fits the mood (or none)
     #  - a form plan for longer pieces, so the model has sections to follow instead of copying measures
     with ThreadPoolExecutor(max_workers=2) as pool:
-        interp_future = pool.submit(_analyze_brief, client, prompt)
+        interp_future = pool.submit(_analyze_brief, client, analysis_text)
         plan_future = None
         if variation["plan"] and measures >= 12:
             plan_future = pool.submit(
-                _plan_form, client, mood=mood, measures=measures, beats=beats, beat_type=beat_type,
+                _plan_form, client, mood=plan_mood, measures=measures, beats=beats, beat_type=beat_type,
                 tempo=tempo, tonality=_tonality(fifths, user_mode), difficulty=difficulty,
                 instrument_ids=instrument_ids, variation=variation,
             )
@@ -1317,7 +1326,7 @@ def orchestra_generate():
             instrument_ids=instrument_ids, measures=measures, beats=beats, beat_type=beat_type,
             mood=mood, tempo=tempo, tonality=tonality, difficulty=difficulty,
             style_reference=style_reference, variation=variation, plan_text=plan_text, feedback=feedback,
-            interp=interp, mode=effective_mode, orch_notes=orch_notes,
+            interp=interp, mode=effective_mode, orch_notes=orch_notes, extra=extra or None,
         )
         meters, tempos, cleaned = _global_events(
             segments, instrument_ids, measures, (beats, beat_type), tempo, variation

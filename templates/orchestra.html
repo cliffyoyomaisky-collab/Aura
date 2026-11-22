@@ -23,6 +23,16 @@
     <p class="rec-reason" id="rec-reason" style="display:none;"></p>
   </section>
 
+  <!-- Additional requests -->
+  <section class="orch-card">
+    <h2 class="orch-card__title">Additional requests <span class="muted">(optional)</span></h2>
+    <div class="field">
+      <label for="extra">Anything else GPT must follow when writing the score</label>
+      <textarea id="extra" class="brief" rows="4" maxlength="800" placeholder="e.g. Give the cello a solo in bars 9-16.&#10;Keep the flute silent until the last section.&#10;End with a soft pizzicato chord instead of a loud finish."></textarea>
+      <div class="field__hint"><span id="extra-count">0</span> / 800 &middot; These are treated as strict requirements, separate from the description above.</div>
+    </div>
+  </section>
+
   <!-- 2. Basic settings -->
   <section class="orch-card">
     <h2 class="orch-card__title">2. Basic settings</h2>

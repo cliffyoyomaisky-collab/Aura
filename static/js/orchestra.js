@@ -47,6 +47,11 @@ const syncMoodCount = () => {
 moodInput.addEventListener("input", syncMoodCount);
 syncMoodCount();
 
+const extraInput = $("extra");
+extraInput.addEventListener("input", () => {
+  $("extra-count").textContent = String(extraInput.value.length);
+});
+
 // Title for downloaded files: what the user typed as the post title, else the first sentence of the description.
 function pieceTitle() {
   const typed = $("post-title").value.trim();
@@ -264,6 +269,7 @@ generateBtn.addEventListener("click", async () => {
 
   const payload = {
     prompt: moodInput.value.trim(),
+    extra: extraInput.value.trim(),
     instruments,
     beats: Number(beatsSel.value),
     beatType: Number(beatTypeSel.value),
