@@ -49,6 +49,10 @@ FIREBASE_SERVICE_ACCOUNT = os.environ.get(
 # ---------------------------------------------------------------------------
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o")
+# Reasoning models spend hidden "thinking" tokens before answering, which is most of the wait for a score.
+# "low" is much faster; set OPENAI_REASONING_EFFORT=medium/high for more careful (slower) writing, or "off"
+# to not send the parameter at all. Models that don't support it simply ignore it (see _chat_completion).
+OPENAI_REASONING_EFFORT = os.environ.get("OPENAI_REASONING_EFFORT", "low").strip().lower()
 
 _openai_client = None
 
@@ -65,7 +69,7 @@ def get_openai_client():
     return _openai_client
 
 
-def _chat_completion(client, *, max_tokens, temperature=0.7, **kwargs):
+def _chat_completion(client, *, max_tokens, temperature=0.7, model=None, **kwargs):
     """client.chat.completions.create() 래퍼.
 
     모델마다 파라미터 요구사항이 달라서 (예: gpt-6-astra 같은 추론형 모델은 `max_tokens` 대신
@@ -75,7 +79,9 @@ def _chat_completion(client, *, max_tokens, temperature=0.7, **kwargs):
     """
     from openai import BadRequestError
 
-    params = dict(model=OPENAI_MODEL, max_tokens=max_tokens, temperature=temperature, **kwargs)
+    params = dict(model=model or OPENAI_MODEL, max_tokens=max_tokens, temperature=temperature, **kwargs)
+    if OPENAI_REASONING_EFFORT not in ("", "off", "none", "default") and "reasoning_effort" not in params:
+        params["reasoning_effort"] = OPENAI_REASONING_EFFORT
     for _ in range(6):
         try:
             return client.chat.completions.create(**params)
@@ -87,6 +93,9 @@ def _chat_completion(client, *, max_tokens, temperature=0.7, **kwargs):
 
             if param == "temperature" and "temperature" in params:
                 params.pop("temperature")
+                continue
+            if param == "reasoning_effort" and "reasoning_effort" in params:
+                params.pop("reasoning_effort")  # this model doesn't support it
                 continue
 
             token_param = "max_completion_tokens" if "max_completion_tokens" in params else "max_tokens"
