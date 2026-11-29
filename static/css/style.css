@@ -85,6 +85,7 @@ a { color: inherit; text-decoration: none; }
 }
 .nav__logo svg { width: 16px; height: 16px; }
 
+.nav__links .btn, .nav__brand { white-space: nowrap; }
 .nav__links { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; }
 .nav__links .btn.is-active { background: rgba(123, 123, 255, 0.14); color: var(--paper); border-color: rgba(123, 123, 255, 0.35); }
 
@@ -661,6 +662,8 @@ input[type="range"] { width: 100%; accent-color: var(--amber); }
   border-radius: 8px; padding: 5px 8px; font-size: 0.85rem;
 }
 .se-sep { flex: 1; }
+.score-card__actions { margin-left: auto; display: flex; gap: 8px; }
+.score-card:hover { transform: none; }
 .add-inst {
   background: var(--ink-900);
   border: 1px solid var(--ink-700);

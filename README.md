@@ -161,6 +161,14 @@ ai-music-app/
 
 설명(brief) 칸과 별도로 **Additional requests** 칸(최대 800자)이 있습니다. 여기에 쓴 내용은 "반드시 지킬 요구사항"으로 작곡 프롬프트에 따로 들어가고, 분위기 분석과 형식 계획 단계에도 함께 전달됩니다. 예: "바이올린은 1~2마디 쉼", "첼로 솔로는 9~16마디", "마지막은 조용한 피치카토". (API: `POST /api/orchestra/generate` 의 `extra` 필드)
 
+## My scores (비공개 저장)
+
+Create 페이지의 **Save to My scores** 로 지금 악보(수정·추가한 악기 포함)를 내 계정에만 보이게 저장합니다.
+
+- 저장한 악보는 상단 **My scores** (`/scores`)에서 목록으로 보고, **Open** 으로 Create 페이지에 다시 불러와 계속 편집하거나 악기를 추가한 뒤 다시 Save(같은 항목 갱신)할 수 있습니다. **Delete** 로 삭제합니다.
+- Firestore `saved_scores` 컬렉션, 소유자(`authorUid`)만 읽기/수정/삭제 가능 (`/api/scores`, `/api/scores/<id>`). 계정당 최대 100개.
+- 게시판 게시(Post this)는 공개, My scores 는 비공개입니다.
+
 ## 악기 추가 (Create 페이지)
 
 완성된 악보에 **Add an instrument** 로 악기를 하나 더 붙일 수 있습니다 (`POST /api/orchestra/add-instrument`).

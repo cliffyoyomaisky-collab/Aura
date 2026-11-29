@@ -1680,6 +1680,119 @@ def orchestra_generate():
 
 
 # ---------------------------------------------------------------------------
+# My scores: private saved orchestra scores (only the owner can read them)
+# ---------------------------------------------------------------------------
+MAX_SAVED_SCORES = 100
+
+
+def _ts_seconds(value):
+    try:
+        return value.timestamp() if value else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _owned_score(score_id, uid):
+    """The saved-score document if it exists and belongs to uid, else None."""
+    doc = db.collection("saved_scores").document(score_id).get()
+    if not doc.exists or (doc.to_dict() or {}).get("authorUid") != uid:
+        return None
+    return doc
+
+
+@app.route("/scores")
+def scores_page():
+    return render_template("scores.html")
+
+
+@app.route("/api/scores", methods=["GET"])
+def list_saved_scores():
+    user = require_login()
+    if db is None:
+        return jsonify({"error": "Server configuration error (Firestore not initialized)"}), 500
+    items = []
+    for d in db.collection("saved_scores").where("authorUid", "==", user["uid"]).stream():
+        data = d.to_dict() or {}
+        items.append({
+            "id": d.id,
+            "title": data.get("title") or "Untitled score",
+            "prompt": data.get("prompt") or "",
+            "partCount": data.get("partCount") or 0,
+            "measures": data.get("measures") or 0,
+            "updatedAt": _ts_seconds(data.get("updatedAt")),
+        })
+    items.sort(key=lambda x: x["updatedAt"] or 0, reverse=True)
+    return jsonify(items)
+
+
+@app.route("/api/scores", methods=["POST"])
+def save_score():
+    """Create a saved score, or update one when `id` is given."""
+    user = require_login()
+    if db is None:
+        return jsonify({"error": "Server configuration error (Firestore not initialized)"}), 500
+    body = request.get_json(force=True) or {}
+    xml_text = body.get("musicXml") or ""
+    if not isinstance(xml_text, str) or not xml_text or len(xml_text) > 900_000:
+        return jsonify({"error": "There is no score to save (or it is too large)."}), 400
+    try:
+        root = _read_score(xml_text)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    title = (body.get("title") or "").strip()[:120] or "Untitled score"
+    fields = {
+        "title": title,
+        "prompt": (body.get("prompt") or "").strip()[:MAX_BRIEF_CHARS],
+        "musicXml": xml_text,
+        "partCount": len(root.findall("part")),
+        "measures": len(root.findall("part")[0].findall("measure")),
+        "updatedAt": firestore.SERVER_TIMESTAMP,
+    }
+    score_id = body.get("id")
+    if score_id:
+        if not isinstance(score_id, str) or _owned_score(score_id, user["uid"]) is None:
+            return jsonify({"error": "That saved score wasn't found."}), 404
+        db.collection("saved_scores").document(score_id).update(fields)
+        return jsonify({"id": score_id, "updated": True})
+
+    mine = db.collection("saved_scores").where("authorUid", "==", user["uid"]).limit(MAX_SAVED_SCORES + 1).stream()
+    if sum(1 for _ in mine) >= MAX_SAVED_SCORES:
+        return jsonify({"error": f"You can keep up to {MAX_SAVED_SCORES} saved scores. Delete one first."}), 400
+    ref = db.collection("saved_scores").document()
+    ref.set({**fields, "authorUid": user["uid"], "createdAt": firestore.SERVER_TIMESTAMP})
+    return jsonify({"id": ref.id, "updated": False}), 201
+
+
+@app.route("/api/scores/<score_id>", methods=["GET"])
+def get_saved_score(score_id):
+    user = require_login()
+    if db is None:
+        return jsonify({"error": "Server configuration error (Firestore not initialized)"}), 500
+    doc = _owned_score(score_id, user["uid"])
+    if doc is None:
+        return jsonify({"error": "That saved score wasn't found."}), 404
+    data = doc.to_dict()
+    return jsonify({
+        "id": doc.id,
+        "title": data.get("title") or "Untitled score",
+        "prompt": data.get("prompt") or "",
+        "musicXml": data.get("musicXml") or "",
+        "updatedAt": _ts_seconds(data.get("updatedAt")),
+    })
+
+
+@app.route("/api/scores/<score_id>", methods=["DELETE"])
+def delete_saved_score(score_id):
+    user = require_login()
+    if db is None:
+        return jsonify({"error": "Server configuration error (Firestore not initialized)"}), 500
+    if _owned_score(score_id, user["uid"]) is None:
+        return jsonify({"error": "That saved score wasn't found."}), 404
+    db.collection("saved_scores").document(score_id).delete()
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
 # Error handlers
 # ---------------------------------------------------------------------------
 @app.errorhandler(401)

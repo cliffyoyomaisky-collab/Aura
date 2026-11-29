@@ -387,6 +387,8 @@ generateBtn.addEventListener("click", async () => {
 
     lastMusicXml = data.musicXml;
     lastMeta = data.meta || null;
+    savedId = null; // a freshly generated piece is a new score
+    saveStatus.hidden = true;
 
     genStatus.textContent = "Rendering the sheet music...";
     resultEl.style.display = "block";
@@ -438,6 +440,73 @@ pbPlay.addEventListener("click", async () => {
 });
 pbPause.addEventListener("click", () => playback && playback.pause());
 pbStop.addEventListener("click", () => playback && playback.stop());
+
+// --- Save to My scores (private) ---
+let savedId = null;
+const saveBtn = $("save-score");
+const saveStatus = $("save-status");
+saveBtn.addEventListener("click", async () => {
+  if (!lastMusicXml) return;
+  saveBtn.disabled = true;
+  const original = saveBtn.textContent;
+  saveBtn.textContent = "Saving...";
+  try {
+    const res = await authedFetch("/api/scores", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: savedId,
+        title: pieceTitle(),
+        prompt: moodInput.value.trim(),
+        musicXml: lastMusicXml,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to save.");
+    const updating = !!savedId;
+    savedId = data.id;
+    saveStatus.textContent = "";
+    const link = document.createElement("a");
+    link.href = "/scores";
+    link.textContent = "My scores";
+    saveStatus.append(updating ? "Saved changes to " : "Saved to ", link, ".");
+    saveStatus.hidden = false;
+  } catch (err) {
+    saveStatus.textContent = `Couldn't save: ${err.message}`;
+    saveStatus.hidden = false;
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = original;
+  }
+});
+
+// Open a saved score: /orchestra?score=<id>
+(async function loadSavedScore() {
+  const id = new URLSearchParams(window.location.search).get("score");
+  if (!id) return;
+  const user = await getCurrentUser();
+  if (!user) return;
+  genStatus.textContent = "Opening your saved score...";
+  try {
+    const res = await authedFetch(`/api/scores/${encodeURIComponent(id)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Couldn't open that score.");
+    lastMusicXml = data.musicXml;
+    lastMeta = null;
+    savedId = data.id;
+    moodInput.value = data.prompt || "";
+    syncMoodCount();
+    $("post-title").value = data.title || "";
+    refNote.style.display = "none";
+    resultEl.style.display = "block";
+    await renderResult([]);
+    genStatus.textContent = `Opened "${data.title}". Edit it, add instruments, then Save again to keep your changes.`;
+    resultEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    genStatus.textContent = "";
+    showMsg(err.message, "error");
+  }
+})();
 
 // --- MusicXML download ---
 downloadXmlBtn.addEventListener("click", () => {

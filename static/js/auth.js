@@ -13,6 +13,11 @@ export function initNav() {
     navLinks.innerHTML = "";
 
     if (user) {
+      const scoresLink = document.createElement("a");
+      scoresLink.href = "/scores";
+      scoresLink.className = "btn btn--ghost" + (location.pathname === "/scores" ? " is-active" : "");
+      scoresLink.textContent = "My scores";
+
       const writeLink = document.createElement("a");
       writeLink.href = "/write";
       writeLink.className = "btn btn--primary";
@@ -30,7 +35,7 @@ export function initNav() {
         window.location.href = "/";
       });
 
-      navLinks.append(writeLink, nameSpan, logoutBtn);
+      navLinks.append(scoresLink, writeLink, nameSpan, logoutBtn);
     } else {
       const loginLink = document.createElement("a");
       loginLink.href = "/login";

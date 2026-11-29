@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}My scores — Aura Score{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div class="hero__eyebrow">Library</div>
+  <h1>My scores</h1>
+  <p>Scores you saved from the Create page. Only you can see them. Open one to keep editing, add instruments, or post it.</p>
+</section>
+
+<div class="form-msg" id="form-msg"></div>
+<div class="post-list" id="score-list">
+  <div class="empty-state">Loading...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/scores.js') }}"></script>
+{% endblock %}
