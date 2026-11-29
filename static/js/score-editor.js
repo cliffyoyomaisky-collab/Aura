@@ -91,7 +91,8 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
   let doc = null;
   let flats = false;
   let map = new Map(); // SVG <g> of a rendered note -> {part, measure, onset}
-  let sel = null; // {part, measure, onset}
+  let sel = null; // note: {scope:"note", part, measure, onset}  |  bars: {scope:"bar", part, from, to}
+  let clipboard = null; // {bars: [{units, notes: [<note> clones]}]}
   let undoStack = [];
   let redoStack = [];
   const lastMidi = {}; // part index -> last pitch used, for turning a rest back into a note
@@ -102,7 +103,7 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
   toolbarEl.classList.add("score-editor");
   toolbarEl.innerHTML = `
     <div class="se-row">
-      <span class="se-hint">Click a note or rest in the score below to edit it. Arrow keys move it, Delete turns it into a rest.</span>
+      <span class="se-hint">Click a note to edit it. Double-click it (or press "Select bar") to edit a whole bar; Shift+click another bar to extend over several.</span>
       <span class="se-info" hidden></span>
     </div>
     <div class="se-tools">
@@ -114,6 +115,10 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
         <select data-act="length">${VALID.slice().reverse().map((u) => `<option value="${u}">${LENGTH_LABEL[u]}</option>`).join("")}</select>
       </label>
       <button type="button" class="se-btn" data-act="rest" title="Make rest / make note (Delete)">Rest</button>
+      <span class="se-divider"></span>
+      <button type="button" class="se-btn" data-act="bar" title="Select the whole bar of this note (double-click)">Select bar</button>
+      <button type="button" class="se-btn" data-act="copy" title="Copy the selected bar(s) (Ctrl/⌘+C)">Copy</button>
+      <button type="button" class="se-btn" data-act="paste" title="Paste over the selected bar (Ctrl/⌘+V); lengths must match">Paste</button>
       <span class="se-sep"></span>
       <button type="button" class="se-btn" data-act="undo" title="Undo (Ctrl/⌘+Z)">Undo</button>
       <button type="button" class="se-btn" data-act="redo" title="Redo (Ctrl/⌘+Shift+Z)">Redo</button>
@@ -129,7 +134,7 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
 
   // ---- context for the selected slot -----------------------------------------------
   function contextFor(s) {
-    if (!doc || !s) return null;
+    if (!doc || !s || s.scope === "bar") return null;
     const part = partsOf(doc)[s.part];
     if (!part) return null;
     const measure = childrenOf(part, "measure")[s.measure];
@@ -345,6 +350,141 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
     return true;
   }
 
+  // ---- whole-bar editing -----------------------------------------------------------
+  function barContext(s) {
+    if (!doc || !s || s.scope !== "bar") return null;
+    const part = partsOf(doc)[s.part];
+    if (!part) return null;
+    const all = childrenOf(part, "measure");
+    const from = Math.max(0, Math.min(s.from, s.to));
+    const to = Math.min(all.length - 1, Math.max(s.from, s.to));
+    if (!all[from]) return null;
+    return { part, all, from, to, measures: all.slice(from, to + 1) };
+  }
+
+  const measureUnits = (m) => slotsOf(m).reduce((a, x) => Math.max(a, x.onset + x.dur), 0);
+  const notesIn = (m) => childrenOf(m, "note");
+
+  function makeMeasureRest(units) {
+    const note = doc.createElement("note");
+    const r = doc.createElement("rest");
+    r.setAttribute("measure", "yes");
+    const d = doc.createElement("duration");
+    d.textContent = String(units);
+    note.append(r, d);
+    return note;
+  }
+
+  function stripTies(note) {
+    childrenOf(note, "tie").forEach((t) => t.remove());
+    const nt = child(note, "notations");
+    if (nt) {
+      childrenOf(nt, "tied").forEach((t) => t.remove());
+      if (!nt.children.length) nt.remove();
+    }
+  }
+
+  function opBarPitch(bc, semis) {
+    const pitched = bc.measures.flatMap(notesIn).filter((n) => child(n, "pitch"));
+    if (!pitched.length) return false;
+    const shifted = pitched.map((n) => midiOf(n) + semis);
+    if (shifted.some((m) => m < MIN_MIDI || m > MAX_MIDI)) {
+      flash("Some notes would go out of range.");
+      return false;
+    }
+    pitched.forEach((n) => clearTies(bc.part, n));
+    pitched.forEach((n, i) => writePitch(n, shifted[i]));
+    onPreview?.(sel.part, shifted[0]);
+    return true;
+  }
+
+  function opBarClear(bc) {
+    let changed = false;
+    bc.measures.forEach((m) => {
+      const notes = notesIn(m);
+      if (!notes.length) return;
+      const alreadyEmpty = notes.length === 1 && child(notes[0], "rest")?.hasAttribute("measure");
+      if (alreadyEmpty) return;
+      const units = measureUnits(m);
+      notes.forEach((n) => clearTies(bc.part, n));
+      notes[0].replaceWith(makeMeasureRest(units));
+      notes.slice(1).forEach((n) => n.remove());
+      changed = true;
+    });
+    return changed;
+  }
+
+  function copyBars(bc) {
+    clipboard = {
+      bars: bc.measures.map((m) => ({ units: measureUnits(m), notes: notesIn(m).map((n) => n.cloneNode(true)) })),
+    };
+    const n = clipboard.bars.length;
+    flash(`Copied ${n} bar${n > 1 ? "s" : ""}. Select a bar and press Paste.`);
+    refreshToolbar();
+  }
+
+  function opBarPaste(bc) {
+    if (!clipboard) return false;
+    const n = clipboard.bars.length;
+    if (bc.from + n > bc.all.length) {
+      flash("Not enough bars after the selected one.");
+      return false;
+    }
+    for (let k = 0; k < n; k += 1) {
+      if (measureUnits(bc.all[bc.from + k]) !== clipboard.bars[k].units) {
+        flash("Can't paste: the bars have different lengths (time signature).");
+        return false;
+      }
+    }
+    clipboard.bars.forEach((bar, k) => {
+      const target = bc.all[bc.from + k];
+      const old = notesIn(target);
+      old.forEach((o) => clearTies(bc.part, o));
+      const clones = bar.notes.map((c) => c.cloneNode(true));
+      clones.forEach(stripTies);
+      if (old.length) old[0].before(...clones);
+      else target.append(...clones);
+      old.forEach((o) => o.remove());
+    });
+    sel = { scope: "bar", part: sel.part, from: bc.from, to: bc.from + n - 1 };
+    return true;
+  }
+
+  function editBar(mutator) {
+    if (!doc || !sel || sel.scope !== "bar") return;
+    const bc = barContext(sel);
+    if (!bc) return;
+    const before = serialize(doc);
+    if (!mutator(bc)) return;
+    undoStack.push(before);
+    if (undoStack.length > 200) undoStack.shift();
+    redoStack = [];
+    afterChange();
+  }
+
+  // The same actions work on a single note or on whole bars, depending on what is selected.
+  const isBar = () => sel?.scope === "bar";
+  const doPitch = (semis) => (isBar() ? editBar((bc) => opBarPitch(bc, semis)) : edit((c) => opPitch(c, semis)));
+  const doRest = () => (isBar() ? editBar(opBarClear) : edit((c) => opRest(c)));
+  const barOfSelection = () => (isBar() ? barContext(sel) : sel ? barContext({ scope: "bar", part: sel.part, from: sel.measure, to: sel.measure }) : null);
+  const doCopy = () => {
+    const bc = barOfSelection();
+    if (bc) copyBars(bc);
+  };
+  const doPaste = () => {
+    if (!sel) return;
+    if (!isBar()) sel = { scope: "bar", part: sel.part, from: sel.measure, to: sel.measure };
+    editBar(opBarPaste);
+  };
+
+  function selectBar(part, from, to = from) {
+    savedEl.hidden = true;
+    sel = { scope: "bar", part, from, to };
+    if (!barContext(sel)) sel = null;
+    highlight();
+    refreshToolbar();
+  }
+
   // Neighbouring rests are merged into the fewest standard rests (e.g. an eighth + a dotted quarter rest
   // become one half rest). The selection moves to the merged rest's start if it was inside one.
   function mergeRests(measure) {
@@ -373,7 +513,7 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
 
   // ---- applying edits --------------------------------------------------------------
   function edit(mutator) {
-    if (!doc || !sel) return;
+    if (!doc || !sel || isBar()) return;
     const ctx = contextFor(sel);
     if (!ctx) return;
     const before = serialize(doc);
@@ -458,10 +598,13 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
   function highlight() {
     scoreEl.querySelectorAll(".score-edit-selected").forEach((g) => g.classList.remove("score-edit-selected"));
     if (!sel) return;
+    const lo = sel.scope === "bar" ? Math.min(sel.from, sel.to) : 0;
+    const hi = sel.scope === "bar" ? Math.max(sel.from, sel.to) : 0;
     for (const [g, pos] of map) {
-      if (pos.part === sel.part && pos.measure === sel.measure && pos.onset === sel.onset) {
-        g.classList.add("score-edit-selected");
-      }
+      const hit = sel.scope === "bar"
+        ? pos.part === sel.part && pos.measure >= lo && pos.measure <= hi
+        : pos.part === sel.part && pos.measure === sel.measure && pos.onset === sel.onset;
+      if (hit) g.classList.add("score-edit-selected");
     }
   }
 
@@ -492,9 +635,35 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
     return best;
   }
 
+  // Which bar (of which instrument) is under the pointer, even where there is no note: uses OSMD's layout
+  // boxes (in OSMD units; 1 unit = 10 px at zoom 1).
+  function barAt(x, y) {
+    const sheet = osmd?.GraphicSheet;
+    const svg = scoreEl.querySelector("svg");
+    if (!sheet || !svg) return null;
+    const rect = svg.getBoundingClientRect();
+    const unit = 10 * (osmd.zoom || 1);
+    const ux = (x - rect.left) / unit;
+    const uy = (y - rect.top) / unit;
+    for (let mi = 0; mi < sheet.MeasureList.length; mi += 1) {
+      for (let si = 0; si < sheet.MeasureList[mi].length; si += 1) {
+        const gm = sheet.MeasureList[mi][si];
+        const box = gm?.PositionAndShape;
+        if (!box) continue;
+        const ap = box.AbsolutePosition;
+        const sz = box.Size;
+        if (ux >= ap.x && ux <= ap.x + sz.width && uy >= ap.y - 1.5 && uy <= ap.y + sz.height + 1.5) {
+          return { part: si, measure: mi };
+        }
+      }
+    }
+    return null;
+  }
+
   // ---- selection + toolbar state ---------------------------------------------------
   function select(pos) {
-    sel = pos ? { ...pos } : null;
+    savedEl.hidden = true;
+    sel = pos ? { scope: "note", ...pos } : null;
     const ctx = sel ? contextFor(sel) : null;
     if (sel && !ctx) sel = null;
     if (ctx && !ctx.slot.rest) lastMidi[sel.part] = midiOf(ctx.slot.els[ctx.slot.els.length - 1]);
@@ -504,9 +673,11 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
   }
 
   function refreshToolbar() {
-    const ctx = sel ? contextFor(sel) : null;
-    if (sel && !ctx) sel = null;
-    const has = !!ctx;
+    const bar = isBar();
+    const bc = bar ? barContext(sel) : null;
+    const ctx = sel && !bar ? contextFor(sel) : null;
+    if (sel && !bc && !ctx) sel = null;
+    const has = !!(bc || ctx);
     hintEl.hidden = has;
     infoEl.hidden = !has;
     toolbarEl.querySelectorAll("[data-act]").forEach((el) => {
@@ -515,7 +686,18 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
     });
     btn("undo").disabled = !undoStack.length;
     btn("redo").disabled = !redoStack.length;
+    btn("paste").disabled = !has || !clipboard;
     if (!has) return;
+    if (bc) {
+      const n = bc.to - bc.from + 1;
+      const pitched = bc.measures.some((m) => notesIn(m).some((x) => child(x, "pitch")));
+      infoEl.textContent = `${partName(sel.part)} · ${n > 1 ? `bars ${bc.from + 1}–${bc.to + 1} (${n} bars)` : `bar ${bc.from + 1}`} · whole bar`;
+      btn("rest").textContent = "Clear bar";
+      ["down", "up", "oct-down", "oct-up"].forEach((a) => (btn(a).disabled = !pitched));
+      btn("bar").disabled = true;
+      lengthSel.disabled = true;
+      return;
+    }
     const { slot } = ctx;
     const names = slot.rest ? "Rest" : slot.els.map((n) => pitchName(midiOf(n), flats)).join(" + ");
     infoEl.textContent = `${partName(sel.part)} · bar ${sel.measure + 1} · ${names} · ${LENGTH_LABEL[slot.dur] || slot.dur + "/16"}`;
@@ -531,9 +713,21 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
     savedEl.textContent = text;
     savedEl.hidden = false;
   }
+  const flash = flashSaved;
 
-  function move(dir) {
+  function move(dir, extend = false) {
     if (!sel || !doc) return;
+    if (isBar()) {
+      const bc = barContext(sel);
+      if (!bc) return;
+      if (extend) {
+        selectBar(sel.part, sel.from, Math.max(0, Math.min(bc.all.length - 1, sel.to + dir)));
+      } else {
+        const at = Math.max(0, Math.min(bc.all.length - 1, (dir > 0 ? bc.to : bc.from) + dir));
+        selectBar(sel.part, at, at);
+      }
+      return;
+    }
     const part = partsOf(doc)[sel.part];
     const flat = [];
     childrenOf(part, "measure").forEach((m, mi) => slotsOf(m).forEach((s) => flat.push({ part: sel.part, measure: mi, onset: s.onset })));
@@ -549,18 +743,37 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
 
   scoreEl.addEventListener("click", (e) => {
     if (!doc) return;
-    select(hitTest(e.clientX, e.clientY));
+    const hit = hitTest(e.clientX, e.clientY);
+    const at = hit || barAt(e.clientX, e.clientY);
+    // Shift+click on another bar of the same instrument extends the bar selection.
+    if (e.shiftKey && sel && at && at.part === sel.part) {
+      const from = isBar() ? sel.from : sel.measure;
+      selectBar(sel.part, from, at.measure);
+      return;
+    }
+    if (hit) select(hit);
+    else if (at) selectBar(at.part, at.measure);
+    else select(null);
+  });
+
+  scoreEl.addEventListener("dblclick", (e) => {
+    if (!doc) return;
+    const at = hitTest(e.clientX, e.clientY) || barAt(e.clientX, e.clientY);
+    if (at) selectBar(at.part, at.measure);
   });
 
   toolbarEl.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-act]");
     if (!b || b.disabled) return;
     switch (b.dataset.act) {
-      case "up": edit((c) => opPitch(c, 1)); break;
-      case "down": edit((c) => opPitch(c, -1)); break;
-      case "oct-up": edit((c) => opPitch(c, 12)); break;
-      case "oct-down": edit((c) => opPitch(c, -12)); break;
-      case "rest": edit((c) => opRest(c)); break;
+      case "up": doPitch(1); break;
+      case "down": doPitch(-1); break;
+      case "oct-up": doPitch(12); break;
+      case "oct-down": doPitch(-12); break;
+      case "rest": doRest(); break;
+      case "bar": if (sel && !isBar()) selectBar(sel.part, sel.measure); break;
+      case "copy": doCopy(); break;
+      case "paste": doPaste(); break;
       case "undo": undo(); break;
       case "redo": redo(); break;
       case "done": select(null); break;
@@ -585,11 +798,13 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
       return;
     }
     if (!sel) return;
-    if (e.key === "ArrowUp") { e.preventDefault(); edit((c) => opPitch(c, e.shiftKey ? 12 : 1)); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); edit((c) => opPitch(c, e.shiftKey ? -12 : -1)); }
-    else if (e.key === "ArrowLeft") { e.preventDefault(); move(-1); }
-    else if (e.key === "ArrowRight") { e.preventDefault(); move(1); }
-    else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); edit((c) => opRest(c)); }
+    if (mod && e.key.toLowerCase() === "c") { e.preventDefault(); doCopy(); return; }
+    if (mod && e.key.toLowerCase() === "v") { e.preventDefault(); doPaste(); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); doPitch(e.shiftKey ? 12 : 1); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); doPitch(e.shiftKey ? -12 : -1); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); move(-1, e.shiftKey && isBar()); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); move(1, e.shiftKey && isBar()); }
+    else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); doRest(); }
     else if (e.key === "Escape") select(null);
   });
 
@@ -603,6 +818,7 @@ export function createScoreEditor({ toolbarEl, scoreEl, onChange, onPreview }) {
       undoStack = [];
       redoStack = [];
       sel = null;
+      clipboard = null;
       toolbarEl.hidden = false;
       savedEl.hidden = true;
       buildMap();

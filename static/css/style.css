@@ -661,6 +661,7 @@ input[type="range"] { width: 100%; accent-color: var(--amber); }
   border-radius: 8px; padding: 5px 8px; font-size: 0.85rem;
 }
 .se-sep { flex: 1; }
+.se-divider { width: 1px; height: 22px; background: var(--ink-600); margin: 0 2px; }
 .se-saved { margin-top: 8px; font-size: 0.78rem; color: var(--paper-dim); }
 .full-score svg g.vf-stavenote { cursor: pointer; }
 .full-score .score-edit-selected * { fill: #6366f1 !important; stroke: #6366f1 !important; }
