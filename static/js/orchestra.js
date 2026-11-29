@@ -259,6 +259,91 @@ recommendBtn.addEventListener("click", async () => {
   }
 });
 
+// Draws everything that depends on the current score: full score (+ editor), ensemble playback with its
+// mute buttons, and the per-instrument sheets. Used after generating and after adding an instrument.
+async function renderResult(instruments, keepMutes = false) {
+  const wasMuted = keepMutes && playback ? playback.parts.map((_p, i) => playback.isMuted(i)) : [];
+  fullScoreEl.innerHTML = "";
+  scoreEditor.detach();
+  clearTimeout(partsTimer);
+  lastInstruments = instruments;
+  if (playback) playback.stop();
+  playback = null;
+  pbNote.textContent = "";
+  try {
+    const osmd = await renderFullScore(fullScoreEl, lastMusicXml);
+    scoreEditor.attach(osmd, lastMusicXml);
+  } catch (e) {
+    fullScoreEl.innerHTML = `<p class="score-err">Couldn't render the full score (MusicXML error) — download the MusicXML below to check it.</p>`;
+  }
+
+  [pbPlay, pbPause, pbStop].forEach((b) => (b.disabled = false));
+  pbMutes.innerHTML = "";
+  try {
+    playback = await createPlayback(lastMusicXml);
+    wasMuted.forEach((m, i) => m && playback.setMuted(i, true)); // keep the mute choices made so far
+    renderMuteToggles(pbMutes, playback);
+    bindSeekBar($("pb-seek"), $("pb-time"), playback);
+  } catch (e) {
+    playback = null;
+    pbNote.textContent = "Couldn't set up ensemble playback in this browser. The sheet music view is unaffected.";
+    [pbPlay, pbPause, pbStop].forEach((b) => (b.disabled = true));
+  }
+
+  await renderPerInstrument(perInstrumentEl, lastMusicXml, instruments);
+}
+
+// --- Add an instrument to the finished score ---
+const addSel = $("add-inst-select");
+const addNote = $("add-inst-note");
+const addBtn = $("add-inst-btn");
+const addStatus = $("add-inst-status");
+INSTRUMENT_GROUPS.forEach((g) => {
+  const og = document.createElement("optgroup");
+  og.label = g.group;
+  g.items.forEach((it) => {
+    const opt = document.createElement("option");
+    opt.value = it.id;
+    opt.textContent = it.name;
+    og.appendChild(opt);
+  });
+  addSel.appendChild(og);
+});
+
+addBtn.addEventListener("click", async () => {
+  if (!lastMusicXml) return;
+  const instrument = addSel.value;
+  addBtn.disabled = true;
+  generateBtn.disabled = true;
+  addStatus.textContent = "GPT is writing the new part to fit your score... (usually under 30 seconds)";
+  try {
+    const res = await authedFetch("/api/orchestra/add-instrument", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        musicXml: lastMusicXml,
+        instrument,
+        prompt: moodInput.value.trim(),
+        instruction: addNote.value.trim(),
+        difficulty: document.querySelector('input[name="difficulty"]:checked').value,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to add the instrument.");
+    lastMusicXml = data.musicXml;
+    addStatus.textContent = "Drawing the new score...";
+    await renderResult([...lastInstruments, instrument], true);
+    addStatus.textContent = `Added ${data.meta.name}. Your earlier edits are kept (Undo history starts fresh).`;
+    addNote.value = "";
+  } catch (err) {
+    addStatus.textContent = "";
+    showMsg(err.message, "error");
+  } finally {
+    addBtn.disabled = false;
+    generateBtn.disabled = false;
+  }
+});
+
 // --- Score generation ---
 generateBtn.addEventListener("click", async () => {
   const instruments = checkedInstrumentIds();
@@ -326,35 +411,7 @@ generateBtn.addEventListener("click", async () => {
       refNote.style.display = "none";
     }
 
-    // Full score + playback
-    fullScoreEl.innerHTML = "";
-    scoreEditor.detach();
-    clearTimeout(partsTimer);
-    lastInstruments = instruments;
-    if (playback) playback.stop();
-    playback = null;
-    pbNote.textContent = "";
-    try {
-      const osmd = await renderFullScore(fullScoreEl, lastMusicXml);
-      scoreEditor.attach(osmd, lastMusicXml);
-    } catch (e) {
-      fullScoreEl.innerHTML = `<p class="score-err">Couldn't render the full score (MusicXML error) — download the MusicXML below to check it.</p>`;
-    }
-
-    [pbPlay, pbPause, pbStop].forEach((b) => (b.disabled = false));
-    pbMutes.innerHTML = "";
-    try {
-      playback = await createPlayback(lastMusicXml);
-      renderMuteToggles(pbMutes, playback);
-      bindSeekBar($("pb-seek"), $("pb-time"), playback);
-    } catch (e) {
-      playback = null;
-      pbNote.textContent = "Couldn't set up ensemble playback in this browser. The sheet music view is unaffected.";
-      [pbPlay, pbPause, pbStop].forEach((b) => (b.disabled = true));
-    }
-
-    // Sheet music by instrument
-    await renderPerInstrument(perInstrumentEl, lastMusicXml, instruments);
+    await renderResult(instruments);
 
     genStatus.textContent = lastMeta && lastMeta.truncated
       ? "Done (the response may have been cut off — fewer instruments or measures should be more reliable)."

@@ -661,6 +661,23 @@ input[type="range"] { width: 100%; accent-color: var(--amber); }
   border-radius: 8px; padding: 5px 8px; font-size: 0.85rem;
 }
 .se-sep { flex: 1; }
+.add-inst {
+  background: var(--ink-900);
+  border: 1px solid var(--ink-700);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+.add-inst__title { font-weight: 600; margin-bottom: 4px; }
+.add-inst p { margin: 0 0 10px; }
+.add-inst__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.add-inst__row select, .add-inst__row input {
+  background: var(--ink-950); color: var(--paper); border: 1px solid var(--ink-600);
+  border-radius: 10px; padding: 9px 12px; font-size: 0.9rem; outline: none;
+}
+.add-inst__row select:focus, .add-inst__row input:focus { border-color: var(--accent); }
+.add-inst__row input { flex: 1 1 240px; min-width: 200px; }
+.add-inst .btn { border-color: var(--ink-600); }
+.add-inst #add-inst-status { margin-top: 8px; min-height: 1.2em; }
 .se-divider { width: 1px; height: 22px; background: var(--ink-600); margin: 0 2px; }
 .se-saved { margin-top: 8px; font-size: 0.78rem; color: var(--paper-dim); }
 .full-score svg g.vf-stavenote { cursor: pointer; }

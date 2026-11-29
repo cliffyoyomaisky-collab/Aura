@@ -158,6 +158,16 @@
     </div>
     <p class="muted">Click an instrument to mute or unmute it (takes effect instantly, even during playback). Stop remembers where you left off, and you can drag the bar to jump anywhere. You can also click any note in the score to edit it (see the editor bar below).</p>
     <div id="pb-mutes" class="pb-mutes"></div>
+    <div class="add-inst" id="add-inst">
+      <div class="add-inst__title">Add an instrument</div>
+      <p class="muted">Adds a new part to this score. GPT writes only the new part so that it fits the existing music; your edits so far are kept.</p>
+      <div class="add-inst__row">
+        <select id="add-inst-select" aria-label="Instrument to add"></select>
+        <input type="text" id="add-inst-note" maxlength="300" placeholder="Optional: how should it play? e.g. a soft inner harmony" />
+        <button type="button" class="btn btn--ghost" id="add-inst-btn">Add &amp; compose</button>
+      </div>
+      <div class="muted" id="add-inst-status"></div>
+    </div>
     <div id="score-editor"></div>
     <div class="full-score" id="full-score"></div>
 

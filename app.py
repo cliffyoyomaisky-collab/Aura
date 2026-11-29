@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 import rag
+import xml.etree.ElementTree as ET
 from flask import Flask, request, jsonify, render_template, send_from_directory, abort
 from dotenv import load_dotenv
 
@@ -1126,84 +1127,356 @@ def _tempo_xml(bpm):
     )
 
 
+def _build_part(idx, iid, part_measures, meters, tempos, tempo, fifths, mode_name, display_name=None, pid=None):
+    """MusicXML for one instrument: returns (<score-part> xml, <part> xml). idx 0 also carries the tempo marks."""
+    meta = ORCHESTRA_INSTRUMENTS[iid]
+    pid = pid or f"P{idx + 1}"
+    name = display_name or meta["name"]
+    score_part = (
+        f'<score-part id="{pid}"><part-name>{name}</part-name>'
+        f'<score-instrument id="{pid}-I1"><instrument-name>{name}</instrument-name></score-instrument>'
+        f'<midi-instrument id="{pid}-I1"><midi-channel>{min(idx + 1, 16)}</midi-channel>'
+        f'<midi-program>{meta["gm"] + 1}</midi-program></midi-instrument></score-part>'
+    )
+    clef_sign, clef_line = CLEF_MAP[meta["clef"]]
+    open_ties = set()
+    measures_xml = []
+    for m_idx, items in enumerate(part_measures, start=1):
+        frags = []
+        beats, beat_type = meters[m_idx - 1]
+        if m_idx == 1:
+            frags.append(
+                "<attributes><divisions>4</divisions>"
+                f"<key><fifths>{fifths}</fifths><mode>{mode_name}</mode></key>{_time_xml(beats, beat_type)}"
+                f"<clef><sign>{clef_sign}</sign><line>{clef_line}</line></clef></attributes>"
+            )
+            if idx == 0:
+                frags.append(_tempo_xml(tempo))
+        else:
+            if meters[m_idx - 1] != meters[m_idx - 2]:
+                frags.append(f"<attributes>{_time_xml(beats, beat_type)}</attributes>")
+            if idx == 0 and (m_idx - 1) in tempos:
+                frags.append(_tempo_xml(tempos[m_idx - 1]))
+        for n in items:
+            if "mark" in n:
+                mark = n["mark"]
+                if mark in WORD_MARKS:
+                    frags.append(
+                        '<direction placement="below"><direction-type>'
+                        f'<words font-style="italic">{WORD_MARKS[mark]}</words></direction-type></direction>'
+                    )
+                else:
+                    frags.append(
+                        '<direction placement="below"><direction-type>'
+                        f"<dynamics><{mark}/></dynamics></direction-type></direction>"
+                    )
+                continue
+            type_name, dotted = TYPE_BY_UNITS[n["units"]]
+            dot = "<dot/>" if dotted else ""
+            if n["rest"]:
+                open_ties = set()
+                if n.get("whole"):
+                    frags.append(f'<note><rest measure="yes"/><duration>{n["units"]}</duration></note>')
+                else:
+                    frags.append(f'<note><rest/><duration>{n["units"]}</duration><type>{type_name}</type>{dot}</note>')
+                continue
+            next_open = set()
+            for p_idx, pitch in enumerate(n["pitches"]):
+                step, alter, octave = pitch
+                tie_stop = pitch in open_ties
+                tie_start = n["tie"]
+                if tie_start:
+                    next_open.add(pitch)
+                xml = "<note>" + ("<chord/>" if p_idx else "")
+                xml += f"<pitch><step>{step}</step>" + (f"<alter>{alter}</alter>" if alter else "")
+                xml += f"<octave>{octave}</octave></pitch><duration>{n['units']}</duration>"
+                xml += ('<tie type="stop"/>' if tie_stop else "") + ('<tie type="start"/>' if tie_start else "")
+                xml += f"<type>{type_name}</type>{dot}"
+                if tie_stop or tie_start:
+                    xml += "<notations>" + ('<tied type="stop"/>' if tie_stop else "")
+                    xml += ('<tied type="start"/>' if tie_start else "") + "</notations>"
+                frags.append(xml + "</note>")
+            open_ties = next_open
+        measures_xml.append(f'<measure number="{m_idx}">{"".join(frags)}</measure>')
+    return score_part, f'<part id="{pid}">{"".join(measures_xml)}</part>'
+
+
 def _build_musicxml(instrument_ids, parts_measures, meters, tempos, fifths, tempo, mode_name="major"):
     score_parts, part_xml = [], []
     for idx, iid in enumerate(instrument_ids):
-        meta = ORCHESTRA_INSTRUMENTS[iid]
-        pid = f"P{idx + 1}"
-        score_parts.append(
-            f'<score-part id="{pid}"><part-name>{meta["name"]}</part-name>'
-            f'<score-instrument id="{pid}-I1"><instrument-name>{meta["name"]}</instrument-name></score-instrument>'
-            f'<midi-instrument id="{pid}-I1"><midi-channel>{min(idx + 1, 16)}</midi-channel>'
-            f'<midi-program>{meta["gm"] + 1}</midi-program></midi-instrument></score-part>'
-        )
-        clef_sign, clef_line = CLEF_MAP[meta["clef"]]
-        open_ties = set()
-        measures_xml = []
-        for m_idx, items in enumerate(parts_measures[iid], start=1):
-            frags = []
-            beats, beat_type = meters[m_idx - 1]
-            if m_idx == 1:
-                frags.append(
-                    "<attributes><divisions>4</divisions>"
-                    f"<key><fifths>{fifths}</fifths><mode>{mode_name}</mode></key>{_time_xml(beats, beat_type)}"
-                    f"<clef><sign>{clef_sign}</sign><line>{clef_line}</line></clef></attributes>"
-                )
-                if idx == 0:
-                    frags.append(_tempo_xml(tempo))
-            else:
-                if meters[m_idx - 1] != meters[m_idx - 2]:
-                    frags.append(f"<attributes>{_time_xml(beats, beat_type)}</attributes>")
-                if idx == 0 and (m_idx - 1) in tempos:
-                    frags.append(_tempo_xml(tempos[m_idx - 1]))
-            for n in items:
-                if "mark" in n:
-                    mark = n["mark"]
-                    if mark in WORD_MARKS:
-                        frags.append(
-                            '<direction placement="below"><direction-type>'
-                            f'<words font-style="italic">{WORD_MARKS[mark]}</words></direction-type></direction>'
-                        )
-                    else:
-                        frags.append(
-                            '<direction placement="below"><direction-type>'
-                            f"<dynamics><{mark}/></dynamics></direction-type></direction>"
-                        )
-                    continue
-                type_name, dotted = TYPE_BY_UNITS[n["units"]]
-                dot = "<dot/>" if dotted else ""
-                if n["rest"]:
-                    open_ties = set()
-                    if n.get("whole"):
-                        frags.append(f'<note><rest measure="yes"/><duration>{n["units"]}</duration></note>')
-                    else:
-                        frags.append(f'<note><rest/><duration>{n["units"]}</duration><type>{type_name}</type>{dot}</note>')
-                    continue
-                next_open = set()
-                for p_idx, pitch in enumerate(n["pitches"]):
-                    step, alter, octave = pitch
-                    tie_stop = pitch in open_ties
-                    tie_start = n["tie"]
-                    if tie_start:
-                        next_open.add(pitch)
-                    xml = "<note>" + ("<chord/>" if p_idx else "")
-                    xml += f"<pitch><step>{step}</step>" + (f"<alter>{alter}</alter>" if alter else "")
-                    xml += f"<octave>{octave}</octave></pitch><duration>{n['units']}</duration>"
-                    xml += ('<tie type="stop"/>' if tie_stop else "") + ('<tie type="start"/>' if tie_start else "")
-                    xml += f"<type>{type_name}</type>{dot}"
-                    if tie_stop or tie_start:
-                        xml += "<notations>" + ('<tied type="stop"/>' if tie_stop else "")
-                        xml += ('<tied type="start"/>' if tie_start else "") + "</notations>"
-                    frags.append(xml + "</note>")
-                open_ties = next_open
-            measures_xml.append(f'<measure number="{m_idx}">{"".join(frags)}</measure>')
-        part_xml.append(f'<part id="{pid}">{"".join(measures_xml)}</part>')
+        sp, px = _build_part(idx, iid, parts_measures[iid], meters, tempos, tempo, fifths, mode_name)
+        score_parts.append(sp)
+        part_xml.append(px)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" '
         '"http://www.musicxml.org/dtds/partwise.dtd">'
         f'<score-partwise version="3.1"><part-list>{"".join(score_parts)}</part-list>{"".join(part_xml)}</score-partwise>'
     )
+
+
+# ---------------------------------------------------------------------------
+# Add an instrument to a finished score
+# ---------------------------------------------------------------------------
+UNITS_TO_TOKEN = {16: "w", 12: "h.", 8: "h", 6: "q.", 4: "q", 3: "e.", 2: "e", 1: "s"}
+MAX_SCORE_PARTS = 24
+ADD_MAX_TOKENS = 24000
+_GM_TO_ID = {}
+for _iid, _meta in ORCHESTRA_INSTRUMENTS.items():
+    _GM_TO_ID.setdefault(_meta["gm"], _iid)
+
+
+def _read_score(xml_text):
+    """Parse a score-partwise MusicXML string. Raises ValueError for anything that isn't one."""
+    if "<!ENTITY" in xml_text:
+        raise ValueError("Unsupported MusicXML.")
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        raise ValueError(f"The score isn't valid MusicXML ({exc}).") from exc
+    if root.tag != "score-partwise" or not root.findall("part"):
+        raise ValueError("The score has no parts.")
+    return root
+
+
+def _score_info(root):
+    """Key, meter per measure and part names of an existing score."""
+    first = root.findall("part")[0]
+    fifths, mode, seen_key, meter, meters = 0, "major", False, (4, 4), []
+    for m in first.findall("measure"):
+        t = m.find("attributes/time")
+        if t is not None:
+            try:
+                meter = (int(t.findtext("beats")), int(t.findtext("beat-type")))
+            except (TypeError, ValueError):
+                pass
+        meters.append(meter)
+        k = m.find("attributes/key")
+        if k is not None and not seen_key:
+            seen_key = True
+            try:
+                fifths = int(k.findtext("fifths", "0"))
+            except ValueError:
+                fifths = 0
+            mode = "minor" if k.findtext("mode", "major") == "minor" else "major"
+    sps = root.findall("part-list/score-part")
+    return {
+        "fifths": max(-7, min(7, fifths)),
+        "mode": mode,
+        "meters": meters,
+        "names": [sp.findtext("part-name", "") for sp in sps],
+        "ids": [sp.get("id") for sp in sps],
+        "programs": [sp.findtext("midi-instrument/midi-program") for sp in sps],
+        "has_dynamics": root.find(".//dynamics") is not None,
+    }
+
+
+def _pitch_token(note):
+    p = note.find("pitch")
+    alter = int(float(p.findtext("alter", "0") or 0))
+    acc = "#" * alter if alter > 0 else "b" * -alter
+    return f"{p.findtext('step')}{acc}{p.findtext('octave')}"
+
+
+def _part_notation(part_el):
+    """A part as the compact notation the composer prompt uses: one text per measure."""
+    divisions, texts, prev, meter = 4, [], None, None
+    for m in part_el.findall("measure"):
+        d = m.findtext("attributes/divisions")
+        if d:
+            divisions = max(1, int(d))
+        toks = []
+        t = m.find("attributes/time")
+        if t is not None:
+            new_meter = (t.findtext("beats"), t.findtext("beat-type"))
+            if meter is not None and new_meter != meter:
+                toks.append(f"({new_meter[0]}/{new_meter[1]})")
+            meter = new_meter
+        slots = []  # ("mark", name) | ("note", [pitch tokens], units, tie_start)
+        for el in m:
+            if el.tag == "direction":
+                dyn = el.find("direction-type/dynamics")
+                words = (el.findtext("direction-type/words", "") or "").lower()
+                if dyn is not None and len(dyn):
+                    if list(dyn)[0].tag in ("pp", "p", "mp", "mf", "f", "ff"):
+                        slots.append(("mark", list(dyn)[0].tag))
+                elif words.startswith("cresc"):
+                    slots.append(("mark", "cresc"))
+                elif words.startswith("dim"):
+                    slots.append(("mark", "dim"))
+            elif el.tag == "note":
+                units = int(round(int(el.findtext("duration", "0") or 0) * 4 / divisions))
+                if el.find("chord") is not None and slots and slots[-1][0] == "note" and el.find("pitch") is not None:
+                    slots[-1][1].append(_pitch_token(el))
+                    continue
+                if el.find("rest") is not None:
+                    slots.append(("note", [], units, False, el.find("rest").get("measure") == "yes"))
+                elif el.find("pitch") is not None:
+                    tie = any(x.get("type") == "start" for x in el.findall("tie"))
+                    slots.append(("note", [_pitch_token(el)], units, tie, False))
+        notes = [x for x in slots if x[0] == "note"]
+        if not notes or all(x[1] == [] for x in notes):
+            text = "R"
+        else:
+            for x in slots:
+                if x[0] == "mark":
+                    toks.append("!" + x[1])
+                    continue
+                _, pitches, units, tie, _whole = x
+                letter = UNITS_TO_TOKEN.get(units)
+                if not letter:
+                    continue
+                toks.append(("+".join(pitches) if pitches else "R") + letter + ("~" if tie else ""))
+            text = " ".join(toks)
+        if text == prev and text != "R" and not any(t.startswith("(") for t in toks):
+            texts.append("%")
+        else:
+            texts.append(text)
+        prev = text
+    return texts
+
+
+def _add_instrument_prompt(*, info, existing, iid, mood, instruction, difficulty, tonality, units_list, orch_notes):
+    meta = ORCHESTRA_INSTRUMENTS[iid]
+    count = len(units_list)
+    runs, last = [], None
+    for i, u in enumerate(units_list):
+        if u != last:
+            runs.append(f"from measure {i + 1}: {u} units")
+            last = u
+    score_text = "\n".join(f"@{label}\n{' | '.join(texts)}" for label, texts in existing)
+    notes_block = f"\nOrchestration notes for the new instrument:\n{orch_notes}\n" if orch_notes else ""
+    instr_block = f"\nAdditional instruction from the user for the new part (binding): {instruction}\n" if instruction else ""
+    dyn_rule = (
+        "- The existing score has dynamics. Write dynamics for the new part too, with !pp !p !mp !mf !f !ff !cresc !dim "
+        "before the note where they start, following the existing shape (quiet where it is quiet, loud at the climax).\n"
+        if info["has_dynamics"] else "- The existing score has no dynamics; do not write any !markers.\n"
+    )
+    return f"""You are adding ONE new instrument to a finished orchestral score. Write only the new instrument's part so that it
+blends with the existing music: same mood, same harmony, same phrasing and form, and a role that complements what is already there.
+
+Original brief from the user (the mood to keep): {mood or 'not given - match the character of the existing music'}
+{instr_block}
+{tonality['text']}
+Length: exactly {count} measures. Measure length ({'; '.join(runs)}); w=16 h=8 q=4 e=2 s=1 units.
+Difficulty: {DIFFICULTY_GUIDE[difficulty]}
+
+New instrument (one block): @{iid}  ({meta['name']}, range {meta['range']}; keep every note inside the range)
+{notes_block}
+The existing score, in the same notation you must write ("(N/D)" marks a meter change, "%" repeats the previous measure):
+{score_text}
+
+Requirements:
+- Choose the role the music needs most (countermelody, harmony/inner voice, bass reinforcement, rhythmic drive, color or a doubling of a line at a different octave) and say nothing about it; just write the part.
+- Do not copy another instrument's part note for note, and do not clash with the harmony the existing parts outline.
+- The instrument may rest where the texture is already full, but it should clearly contribute across the piece, and its entrances should follow the form.
+- Every measure must add up to exactly the measure length; one measure per segment, {count} segments separated by |.
+- Do NOT write meter changes "(N/D)" or tempo marks; use the measure lengths above.
+{dyn_rule}- Pitches are absolute: ALWAYS write # or b explicitly (in this key: {tonality['spell']}), no accidental means natural.
+
+Notation (plain text only, no markdown, no explanations):
+@{iid}
+<measure 1> | <measure 2> | ... | <measure {count}>
+- Note: <letter><accidental?><octave><duration>, e.g. C4q  F#5e  Bb3h  (C4 = middle C). Chord: C4+E4+G4h. Rest: R<duration> (a bare R is a rest for the whole measure).
+- Durations: w h q e s; a trailing . dots it; tie with ~ after the note (e.g. C4h~ C4q). A measure of only % repeats the previous measure."""
+
+
+@app.route("/api/orchestra/add-instrument", methods=["POST"])
+def orchestra_add_instrument():
+    """Append a new instrument part to an existing score; GPT writes only that part to fit the rest."""
+    require_login()
+    client = get_openai_client()
+    if client is None:
+        return jsonify({"error": "The server's OPENAI_API_KEY is not set."}), 500
+
+    body = request.get_json(force=True) or {}
+    xml_text = body.get("musicXml") or ""
+    iid = body.get("instrument")
+    mood = (body.get("prompt") or "").strip()[:MAX_BRIEF_CHARS]
+    instruction = (body.get("instruction") or "").strip()[:MAX_EXTRA_CHARS]
+    difficulty = body.get("difficulty") if body.get("difficulty") in DIFFICULTY_GUIDE else "beginner"
+    if iid not in ORCHESTRA_INSTRUMENTS:
+        return jsonify({"error": "Please choose an instrument to add."}), 400
+    if not isinstance(xml_text, str) or not xml_text or len(xml_text) > 900_000:
+        return jsonify({"error": "There is no score to add an instrument to."}), 400
+    try:
+        root = _read_score(xml_text)
+        info = _score_info(root)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    parts = root.findall("part")
+    if len(parts) >= MAX_SCORE_PARTS:
+        return jsonify({"error": f"A score can have at most {MAX_SCORE_PARTS} instruments."}), 400
+    meters = info["meters"]
+    count = len(meters)
+    if count < 1:
+        return jsonify({"error": "The score has no measures."}), 400
+    units_list = [_measure_units(b, t) for b, t in meters]
+
+    # How the existing parts look in the composer's notation (labels made unique: violin, violin_2, ...).
+    existing, used = [], {}
+    for el, name, prog in zip(parts, info["names"], info["programs"]):
+        base = re.sub(r"\W+", "_", (name or "part").lower()).strip("_") or "part"
+        used[base] = used.get(base, 0) + 1
+        existing.append((base if used[base] == 1 else f"{base}_{used[base]}", _part_notation(el)))
+
+    meta = ORCHESTRA_INSTRUMENTS[iid]
+    same = [n for n in info["names"] if n == meta["name"] or re.match(rf"^{re.escape(meta['name'])} \d+$", n or "")]
+    display_name = meta["name"] if not same else f"{meta['name']} {len(same) + 1}"
+    notes = rag.instrument_notes([iid])
+    prompt = _add_instrument_prompt(
+        info=info, existing=existing, iid=iid, mood=mood, instruction=instruction, difficulty=difficulty,
+        tonality=_tonality(info["fifths"], info["mode"]), units_list=units_list,
+        orch_notes=rag.format_notes(notes, max_chars=800),
+    )
+
+    segments, last_error = None, None
+    try:
+        for _ in range(2):
+            resp = _chat_completion(
+                client,
+                temperature=0.9,
+                max_tokens=ADD_MAX_TOKENS,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are an expert orchestrator. You write one instrument's part in a compact plain-text "
+                            "notation exactly as specified and output nothing else."
+                        ),
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            got = _parse_notation(resp.choices[0].message.content or "", [iid]).get(iid, [])
+            if len(got) >= max(1, count // 2):
+                segments = got
+                break
+            last_error = "The response was cut off." if resp.choices[0].finish_reason == "length" else "No usable part came back."
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"error": f"Adding the instrument failed: {exc}"}), 502
+    if segments is None:
+        return jsonify({"error": f"{last_error} Please try again."}), 502
+
+    part_measures = _measures_from_segments(segments, units_list, count, info["has_dynamics"])
+    existing_ids = {i for i in info["ids"] if i}
+    n = len(parts) + 1
+    while f"P{n}" in existing_ids:
+        n += 1
+    score_part, part_xml = _build_part(
+        len(parts), iid, part_measures, meters, {}, 120, info["fifths"], info["mode"],
+        display_name=display_name, pid=f"P{n}",
+    )
+    end = xml_text.rfind("</score-partwise>")
+    if "</part-list>" not in xml_text or end < 0:
+        return jsonify({"error": "The score couldn't be extended."}), 400
+    new_xml = xml_text.replace("</part-list>", score_part + "</part-list>", 1)
+    end = new_xml.rfind("</score-partwise>")
+    new_xml = new_xml[:end] + part_xml + new_xml[end:]
+    return jsonify({
+        "musicXml": new_xml,
+        "meta": {"instrument": iid, "name": display_name, "partIndex": len(parts), "measures": count},
+    })
 
 
 @app.route("/api/orchestra/recommend", methods=["POST"])

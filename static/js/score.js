@@ -260,7 +260,9 @@ export function renderMuteToggles(container, playback) {
     btn.type = "button";
     btn.className = "pb-mute-chip";
     btn.textContent = p.name;
-    btn.setAttribute("aria-pressed", "false");
+    const startMuted = playback.isMuted(i);
+    btn.classList.toggle("is-muted", startMuted);
+    btn.setAttribute("aria-pressed", String(startMuted));
     btn.title = `Toggle ${p.name}`;
     btn.addEventListener("click", () => {
       const next = !playback.isMuted(i);
